@@ -1,10 +1,5 @@
 # 🚀 MySQL Observability Stack
 
-![Docker](https://img.shields.io/badge/Docker-Containerized-blue)
-![Prometheus](https://img.shields.io/badge/Prometheus-Monitoring-orange)
-![Grafana](https://img.shields.io/badge/Grafana-Dashboard-yellow)
-![MySQL](https://img.shields.io/badge/MySQL-8.0-blue)
-
 A complete **SRE-style monitoring solution** for MySQL using Docker Compose, Prometheus, mysqld-exporter, and Grafana.
 
 This project demonstrates how modern DevOps teams collect database metrics, store time-series data, and visualize system health through dashboards.
