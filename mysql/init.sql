@@ -1,0 +1,9 @@
+CREATE DATABASE IF NOT EXISTS appdb;
+
+CREATE USER IF NOT EXISTS 'exporter'@'%' IDENTIFIED BY 'exporterpass';
+
+GRANT PROCESS ON *.* TO 'exporter'@'%';
+GRANT REPLICATION CLIENT ON *.* TO 'exporter'@'%';
+GRANT SELECT ON *.* TO 'exporter'@'%';
+
+FLUSH PRIVILEGES;

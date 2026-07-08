@@ -1,0 +1,741 @@
+# MySQL Monitoring Stack using Docker Compose, Prometheus and Grafana
+
+## Overview
+
+This project demonstrates a complete monitoring architecture for a MySQL database using modern DevOps observability tools.
+
+The system collects MySQL performance metrics using `mysqld-exporter`, stores them in Prometheus, and visualizes them through Grafana dashboards.
+
+The main goal of this project is to demonstrate:
+
+- Containerized infrastructure
+- Service communication using Docker networking
+- Database persistence
+- Metrics collection
+- Monitoring and visualization
+- Basic SRE observability practices
+
+
+---
+
+# Architecture
+
+The system architecture:
+
+```mermaid
+flowchart TD
+
+    User --> Grafana
+
+    Grafana --> Prometheus
+
+    Prometheus --> Exporter[mysqld-exporter]
+
+    Exporter --> MySQL[(MySQL Database)]
+
+```
+
+## Components
+
+| Component | Purpose |
+|---|---|
+| MySQL | Application database being monitored |
+| mysqld-exporter | Converts MySQL statistics into Prometheus metrics |
+| Prometheus | Collects and stores time-series metrics |
+| Grafana | Visualizes metrics using dashboards |
+
+
+---
+
+# Data Flow
+
+The complete monitoring flow:
+
+```mermaid
+sequenceDiagram
+
+    participant MySQL
+    participant Exporter
+    participant Prometheus
+    participant Grafana
+
+    Exporter->>MySQL: Execute monitoring queries
+    MySQL-->>Exporter: Return status metrics
+
+    Prometheus->>Exporter: GET /metrics
+
+    Exporter-->>Prometheus: MySQL metrics
+
+    Grafana->>Prometheus: Query metrics using PromQL
+
+    Prometheus-->>Grafana: Return time-series data
+
+```
+
+---
+
+# Docker Compose Design
+
+The infrastructure is deployed using Docker Compose.
+
+Each service runs in its own isolated container but communicates through the default Docker network.
+
+
+## Why Docker Compose?
+
+Docker Compose was chosen because:
+
+- Easy local deployment
+- Simple service orchestration
+- Automatic networking between containers
+- Reproducible environments
+
+
+---
+
+# MySQL Database
+
+## Purpose
+
+MySQL is the main database service being monitored.
+
+It stores application data and exposes internal statistics that are collected by the exporter.
+
+
+## Image
+
+```yaml
+image: mysql:8.0
+```
+
+The official MySQL image is used because:
+
+- Maintained by the MySQL community
+- Stable version
+- Easy initialization
+- Production-like environment
+
+
+---
+
+# Database Configuration
+
+```yaml
+environment:
+
+ MYSQL_ROOT_PASSWORD: password
+
+ MYSQL_DATABASE: appdb
+```
+
+Environment variables initialize the database during the first startup.
+
+
+For an MVP environment this is acceptable.
+
+In production:
+
+- Passwords should not be stored in plain text
+- Use Docker Secrets
+- Use Kubernetes Secrets
+- Use external secret managers
+
+
+---
+
+# Port Mapping
+
+```yaml
+ports:
+
+ - "3307:3306"
+```
+
+Docker port format:
+
+```
+HOST_PORT:CONTAINER_PORT
+```
+
+
+Meaning:
+
+```
+Local machine:
+
+localhost:3307
+
+
+Docker network:
+
+mysql:3306
+```
+
+
+Containers communicate internally using:
+
+```
+mysql:3306
+```
+
+not:
+
+```
+localhost:3307
+```
+
+
+because Docker provides internal DNS resolution between services.
+
+
+---
+
+# Database Persistence
+
+Configuration:
+
+```yaml
+volumes:
+
+ - mysql_data:/var/lib/mysql
+```
+
+
+## Why is this required?
+
+Containers are temporary.
+
+Without a volume:
+
+```
+Delete container
+        |
+        v
+Database data deleted
+```
+
+
+With a volume:
+
+```
+Delete container
+
+        |
+
+Volume remains
+
+        |
+
+Database data survives
+```
+
+
+The named volume:
+
+```
+mysql_data
+```
+
+stores MySQL files outside the container lifecycle.
+
+
+---
+
+# Database Initialization
+
+The following file is mounted:
+
+```
+./mysql/init.sql
+```
+
+into:
+
+```
+/docker-entrypoint-initdb.d/init.sql
+```
+
+
+MySQL automatically executes scripts inside this directory during the first initialization.
+
+
+The script creates a dedicated monitoring user:
+
+```sql
+CREATE USER 'exporter'@'%';
+```
+
+
+---
+
+# Monitoring User Permissions
+
+The exporter user receives:
+
+```sql
+GRANT PROCESS;
+
+GRANT REPLICATION CLIENT;
+
+GRANT SELECT;
+```
+
+
+## Why not use root?
+
+Using root would:
+
+- Violate least privilege
+- Increase security risk
+- Give unnecessary permissions
+
+
+The exporter only receives permissions required for monitoring.
+
+
+---
+
+# MySQL Healthcheck
+
+Configuration:
+
+```yaml
+healthcheck:
+
+ test:
+
+ mysqladmin ping
+```
+
+
+## Why?
+
+A running container does not always mean the application is ready.
+
+Example:
+
+```
+Container started
+
+        |
+
+MySQL still initializing
+
+        |
+
+Connection fails
+```
+
+
+The healthcheck verifies that MySQL accepts connections.
+
+
+Startup flow:
+
+```
+MySQL starts
+
+        |
+
+Healthcheck passes
+
+        |
+
+Exporter starts
+
+```
+
+
+---
+
+# mysqld-exporter
+
+## Purpose
+
+`mysqld-exporter` collects MySQL internal statistics and exposes them as Prometheus metrics.
+
+
+Flow:
+
+```
+MySQL
+
+ |
+
+SQL status queries
+
+ |
+
+mysqld-exporter
+
+ |
+
+/metrics endpoint
+
+ |
+
+Prometheus
+
+```
+
+
+---
+
+# Exporter Authentication
+
+The exporter uses:
+
+```
+exporter/.my.cnf
+```
+
+
+Content:
+
+```ini
+[client]
+
+user=exporter
+
+password=exporterpass
+
+host=mysql
+
+port=3306
+```
+
+
+## Why use .my.cnf?
+
+Benefits:
+
+- Keeps credentials separate from compose file
+- Follows exporter recommended configuration
+- Avoids using root credentials
+
+
+---
+
+# Prometheus
+
+## Purpose
+
+Prometheus is responsible for:
+
+- Collecting metrics
+- Storing time-series data
+- Querying metrics using PromQL
+
+
+Architecture:
+
+```
+mysqld-exporter
+
+        |
+
+HTTP /metrics endpoint
+
+        |
+
+Prometheus
+```
+
+
+---
+
+# Metric Scraping
+
+Prometheus periodically collects data:
+
+Example:
+
+```
+Every 15 seconds:
+
+Prometheus
+
+GET /metrics
+
+mysqld-exporter
+
+```
+
+
+The target:
+
+```yaml
+targets:
+
+ - mysqld-exporter:9104
+```
+
+
+works because Docker automatically creates internal DNS.
+
+
+---
+
+# Grafana
+
+## Purpose
+
+Grafana provides visualization and dashboards.
+
+Grafana does not connect directly to MySQL.
+
+
+The flow:
+
+```
+Grafana
+
+ |
+
+PromQL Query
+
+ |
+
+Prometheus
+
+ |
+
+Metrics Storage
+
+```
+
+
+---
+
+# Important Metrics
+
+## Database Availability
+
+Metric:
+
+```
+mysql_up
+```
+
+Shows whether MySQL exporter can communicate with the database.
+
+
+---
+
+## Active Connections
+
+Metric:
+
+```
+mysql_global_status_threads_connected
+```
+
+Shows current database connections.
+
+
+Useful for:
+
+- Detecting traffic spikes
+- Connection leaks
+
+
+---
+
+## Queries Per Second
+
+Metric:
+
+```promql
+rate(mysql_global_status_queries[5m])
+```
+
+
+Shows database workload.
+
+
+---
+
+## Network Traffic
+
+Incoming:
+
+```
+mysql_global_status_bytes_received
+```
+
+
+Outgoing:
+
+```
+mysql_global_status_bytes_sent
+```
+
+
+Shows database communication volume.
+
+
+---
+
+## Slow Queries
+
+Metric:
+
+```
+mysql_global_status_slow_queries
+```
+
+
+Helps identify:
+
+- Poor SQL performance
+- Missing indexes
+- Database bottlenecks
+
+
+---
+
+# Complete Startup Process
+
+When running:
+
+```bash
+docker compose up
+```
+
+The system starts:
+
+## Step 1
+
+Docker creates an internal network.
+
+---
+
+## Step 2
+
+MySQL container starts.
+
+---
+
+## Step 3
+
+Database initialization runs.
+
+The monitoring user is created.
+
+---
+
+## Step 4
+
+Healthcheck verifies MySQL availability.
+
+---
+
+## Step 5
+
+mysqld-exporter starts.
+
+It connects to MySQL.
+
+---
+
+## Step 6
+
+Prometheus starts scraping metrics.
+
+---
+
+## Step 7
+
+Grafana connects to Prometheus.
+
+---
+
+## Step 8
+
+User views dashboards.
+
+
+---
+
+# Production Improvements
+
+For production environments, improve the system with:
+
+
+## Security
+
+- Replace hardcoded passwords
+- Use Secrets Management
+- Enable TLS
+- Restrict network access
+
+
+## Monitoring
+
+Add:
+
+- AlertManager
+- Alert rules
+- Notification channels
+
+
+## Persistence
+
+Add:
+
+- Prometheus persistent storage
+- Grafana persistent storage
+- Backup strategy
+
+
+## Infrastructure
+
+Move deployment to:
+
+- Kubernetes
+- Helm charts
+- Terraform
+
+
+---
+
+# Skills Demonstrated
+
+This project demonstrates knowledge of:
+
+- Docker
+- Docker Compose
+- Container networking
+- MySQL administration
+- Prometheus
+- Grafana
+- Monitoring architecture
+- Metrics collection
+- SRE fundamentals
+
+
+---
+
+# Summary
+
+This project implements a complete monitoring pipeline:
+
+```
+MySQL
+
+   |
+
+mysqld-exporter
+
+   |
+
+Prometheus
+
+   |
+
+Grafana
+
+```
+
+
+The architecture demonstrates how modern DevOps teams monitor database systems and detect performance issues using observability tools.
